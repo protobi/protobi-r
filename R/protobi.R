@@ -369,6 +369,50 @@ protobi_put_url <- function(url, apikey=NULL) {
 
 }
 
+protobi_project_properties_request <- function(method, projectid, apikey, host, task, ...) {
+  url <- paste0(host, "/api/v3/dataset/", projectid, "/properties")
+  response <- protobi_request(method, url, apikey, task, ...)
+  jsonlite::fromJSON(httr::content(response, as = "text", encoding = "UTF-8"),
+    simplifyVector = FALSE)
+}
+
+#' Read and update project properties
+#'
+#' Read all project properties or update one property. Updating a nested
+#' property preserves the other properties in the project.
+#'
+#' @param projectid Protobi project identifier.
+#' @param apikey API key for a user with admin access to the project.
+#' @param host Protobi host URL.
+#' @return The project's properties as an R list. The update returns the list
+#'   after saving the new value.
+#' @rdname protobi_project_properties
+#' @export
+protobi_get_project_properties <- function(projectid, apikey, host = "https://app.protobi.com") {
+  protobi_project_properties_request(httr::GET, projectid, apikey, host,
+    "get Protobi project properties")
+}
+
+#' @param propertykey A non-empty property name or a dotted path for a nested
+#'   property.
+#' @param value A value to send as JSON. Use \code{NULL} for JSON null, a named
+#'   list for an object, and an unnamed list for an array, including a
+#'   one-element array.
+#' @rdname protobi_project_properties
+#' @export
+protobi_put_project_properties <- function(projectid, apikey, propertykey, value,
+                                           host = "https://app.protobi.com") {
+  if (!is.character(propertykey) || length(propertykey) != 1L ||
+      is.na(propertykey) || !nzchar(propertykey)) {
+    stop("propertykey must be a non-empty property name or dotted path", call. = FALSE)
+  }
+
+  body <- jsonlite::toJSON(list(key = propertykey, value = value),
+    auto_unbox = TRUE, null = "null", digits = NA)
+  protobi_project_properties_request(httr::PUT, projectid, apikey, host,
+    "update Protobi project properties", httr::content_type_json(), body = body, encode = "raw")
+}
+
 #' Get properties
 #'
 #' protobi_get_properties() dynamically gets all supplied properties from Protobi.

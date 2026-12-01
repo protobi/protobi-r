@@ -73,6 +73,14 @@ result <- protobi_run_process(PROJECTID, TABLEKEY, APIKEY)
 
 This function executes a data process configured for the specified table key and automatically polls until completion or timeout (default 5 minutes). The result contains the process output including any SQL query results or error messages.
 
+Read or update project properties with an API key for a project admin. Use a
+dotted path to update one nested property.
+
+```R
+properties <- protobi_get_project_properties(PROJECTID, APIKEY)
+properties <- protobi_put_project_properties(PROJECTID, APIKEY, "params.randvar", "foobar")
+```
+
 ## Example: K-Means segmentation and Principal Components Analysis
 
 Here's a simple example to calculate candidate k-means segmentations and principal components analysis,
