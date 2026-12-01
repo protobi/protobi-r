@@ -50,6 +50,22 @@ To upload a dataframe to a Protobi project:
 protobi_put_data(data, PROJECTID, TABLEKEY, APIKEY)
 ```
 
+`protobi_put_data()` requests streaming import by default. Set `streaming = FALSE`
+to let the server and card settings select the import method.
+
+Use the card's explicit key to save column case and a description on a new or
+existing blue card before uploading.
+
+```R
+protobi_put_data(
+  data, PROJECTID, TABLEKEY, APIKEY,
+  column_name_case = "preserve",
+  description = "Survey results"
+)
+```
+
+Protobi saves the settings before uploading and retains them if the upload fails.
+
 To execute a remote data process in Protobi:
 ```R
 result <- protobi_run_process(PROJECTID, TABLEKEY, APIKEY)

@@ -155,8 +155,58 @@ test_that("protobi_put_data adaptive polling intervals work correctly", {
   expect_equal(get_poll_interval(600), 5)
 })
 
-test_that("protobi_put_data handles synchronous completion", {
-  # This test verifies the function works when the API returns complete=true immediately
-  # This would require mocking the API, so we'll skip if no mock framework is available
-  skip("Mocking framework not set up. Consider using httptest or webmockr for this test.")
+test_that("protobi_put_data requests streaming and applies card settings before uploading", {
+  requests <- list()
+  csv <- NULL
+  settings_status <- 200L
+  local_mocked_bindings(
+    request_perform = function(req, handle, refresh = TRUE) {
+      requests[[length(requests) + 1L]] <<- req
+      if (req$method == "POST") {
+        csv <<- readLines(req$fields$file$path)
+      }
+      structure(list(
+        url = req$url,
+        status_code = if (req$method == "PATCH") settings_status else 200L,
+        headers = list(`Content-Type` = "application/json"),
+        content = charToRaw('{"complete":true}')
+      ), class = "response")
+    },
+    .package = "httr"
+  )
+
+  df <- data.frame(MixedCase = c(1L, NA_integer_))
+  host <- "https://protobi.example"
+  endpoint <- paste0(host, "/api/v3/dataset/project/data/results")
+  result <- protobi_put_data(df, "project", "results", "test-key", host, "data", "input.csv", 15)
+  expect_identical(result, list(complete = TRUE))
+  expect_identical(vapply(requests, `[[`, "", "method"), "POST")
+  expect_identical(requests[[1]]$fields$useStreaming, "true")
+  expect_identical(requests[[1]]$fields$filename, "input.csv")
+  expect_identical(requests[[1]]$fields$file$type, "text/csv")
+  expect_identical(csv, c('"MixedCase"', "1", ""))
+
+  requests <- list()
+  protobi_put_data(df, "project", "results", "test-key", host,
+    streaming = FALSE, column_name_case = "preserve", description = NULL)
+  expect_identical(vapply(requests, `[[`, "", "method"), c("PATCH", "POST"))
+  expect_identical(vapply(requests, `[[`, "", "url"), rep(endpoint, 2))
+  expect_identical(vapply(requests, function(req) req$headers[["x-api-key"]], ""), rep("test-key", 2))
+  expect_identical(requests[[1]]$headers[["Content-Type"]], "application/json")
+  expect_identical(jsonlite::fromJSON(rawToChar(requests[[1]]$options$postfields)),
+    list(columnNameCase = "preserve", description = NULL))
+  expect_identical(requests[[2]]$fields$useStreaming, "false")
+
+  requests <- list()
+  settings_status <- 400L
+  expect_error(protobi_put_data(df, "project", "results", "test-key", host, description = ""),
+    class = "http_400")
+  expect_identical(vapply(requests, `[[`, "", "method"), "PATCH")
+  expect_identical(jsonlite::fromJSON(rawToChar(requests[[1]]$options$postfields)),
+    list(description = ""))
+
+  requests <- list()
+  expect_error(protobi_put_data(df, "project", "%63sv", "test-key", host, description = "Example"),
+    "explicit blue-card key")
+  expect_length(requests, 0L)
 })
