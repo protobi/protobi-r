@@ -14,6 +14,12 @@ protobi_auth_header <- function(apikey) {
   header
 }
 
+protobi_request <- function(method, url, apikey, task, ...) {
+  response <- method(url, protobi_auth_header(apikey), ...)
+  httr::stop_for_status(response, task = task)
+  response
+}
+
 #' Utility to read zipped CSV from URL
 #'
 #' This function reads a CSV from a URL in GZip format and returns a data frame
@@ -21,14 +27,22 @@ protobi_auth_header <- function(apikey) {
 #' @param apikey  Optional API key. When supplied the request is made with httr using the x-api-key header
 #' @export
 protobi_read_csv_gzip <- function(uri, apikey=NULL) {
-  if (is.null(apikey)) {
-    con <- gzcon(url(uri))
+  if (is.null(apikey) && !grepl("^https?://", uri, ignore.case = TRUE)) {
+    con <- gzcon(url(uri, open = "rb"))
   } else {
-    resp <- httr::GET(uri, protobi_auth_header(apikey), httr::config(ssl_verifypeer = 0L, ssl_verifyhost = 0L))
+    # Keep TLS verification enabled for downloads without an API key.
+    config <- if (is.null(apikey)) {
+      httr::config(ssl_verifypeer = 1L, ssl_verifyhost = 2L)
+    } else {
+      httr::config(ssl_verifypeer = 0L, ssl_verifyhost = 0L)
+    }
+    resp <- protobi_request(httr::GET, uri, apikey, "download Protobi data", config)
     con <- gzcon(rawConnection(httr::content(resp, as="raw")))
   }
+  on.exit(close(con))
   txt <- readLines(con, warn=FALSE)
   tcn <- textConnection(txt)
+  on.exit(close(tcn), add = TRUE)
   read.csv(tcn)
 }
 
@@ -71,7 +85,8 @@ protobi_poll_task <- function(result, host, apikey, timeout_seconds) {
       } else {
         callback_url <- callback
       }
-      poll_response <- httr::GET(callback_url, protobi_auth_header(apikey), httr::config(ssl_verifypeer = 0L, ssl_verifyhost = 0L))
+      poll_response <- protobi_request(httr::GET, callback_url, apikey, "poll Protobi task",
+        httr::config(ssl_verifypeer = 0L, ssl_verifyhost = 0L))
       poll_content <- httr::content(poll_response, as="text", encoding="UTF-8")
       result <- jsonlite::fromJSON(poll_content)
 
@@ -122,7 +137,7 @@ protobi_get_data <- function(projectid, tablekey, apikey, host="https://app.prot
 #'
 #' This function uploads data.frame content to Protobi
 #'
-#' @param df A data.frame to uploaded to Protobi.
+#' @param df A data frame to upload to Protobi.
 #' @param projectid A character. Protobi project identifier.
 #' @param tablekey A character. The key of your Protobi data table.
 #' @param apikey A character. The APIKEY from your account profile, https://app.protobi.com/account.
@@ -130,9 +145,33 @@ protobi_get_data <- function(projectid, tablekey, apikey, host="https://app.prot
 #' @param type Type of data, defaults to "data"
 #' @param filename Optional name of file, defaults to "data.csv"
 #' @param timeout_seconds Maximum time in seconds to wait for async task completion, defaults to 300 (5 minutes)
+#' @param streaming Request streaming import for this upload. Defaults to \code{TRUE}.
+#'   Set to \code{FALSE} to leave the choice to Protobi's server and card settings.
+#' @param column_name_case Column name case to save on the blue card. Use
+#'   \code{"preserve"}, \code{"upper"}, \code{"lower"}, or \code{NULL} to clear the setting.
+#' @param description Description to save on the blue card. Use \code{NULL} to clear it.
+#' @details Omit \code{column_name_case} and \code{description} to use the card's existing
+#'   settings. To set either, supply the blue card's explicit key and use
+#'   \code{type = "data"}. Protobi saves these settings before uploading and retains
+#'   them if the upload fails.
 #' @return A list with elements: complete (boolean), result (url when complete=true), and possibly callback (url) or message (string) when complete=false
 #' @export
-protobi_put_data <- function(df, projectid, tablekey, apikey, host="https://app.protobi.com", type="data", filename="data.csv", timeout_seconds=300) {
+protobi_put_data <- function(df, projectid, tablekey, apikey,
+                             host="https://app.protobi.com", type="data", filename="data.csv",
+                             timeout_seconds=300, streaming=TRUE,
+                             column_name_case=NULL, description=NULL) {
+  if (!is.logical(streaming) || length(streaming) != 1L || is.na(streaming)) {
+    stop("streaming must be TRUE or FALSE", call.=FALSE)
+  }
+
+  settings <- list(columnNameCase=column_name_case, description=description)
+  settings <- settings[c(!missing(column_name_case), !missing(description))]
+  # PATCH uses the literal key, while uploads can resolve aliases to the primary card.
+  if (length(settings) && (!identical(type, "data") ||
+      trimws(utils::URLdecode(tablekey)) %in% c("csv", "raw", "syntax", "null", "undefined"))) {
+    stop("Column case and description require an explicit blue-card key and type = 'data'", call.=FALSE)
+  }
+
   # Create a path for temporary output
   temp_path <- tempfile()
   # Ensure that temporary data is removed after protobi_put_data exits
@@ -142,7 +181,22 @@ protobi_put_data <- function(df, projectid, tablekey, apikey, host="https://app.
   uri <- paste0(host, "/api/v3/dataset/", projectid, "/data/", tablekey)
   message(uri)
 
-  response <- httr::POST(uri, body=list(file=httr::upload_file(temp_path, "text/csv"), type=type, filename=filename), protobi_auth_header(apikey), httr::config(ssl_verifypeer = 0L, ssl_verifyhost = 0L))
+  config <- httr::config(ssl_verifypeer = 0L, ssl_verifyhost = 0L)
+  if (length(settings)) {
+    protobi_request(
+      httr::PATCH, uri, apikey, "save Protobi blue-card settings", config, httr::content_type_json(),
+      body=jsonlite::toJSON(settings, auto_unbox=TRUE, null="null"), encode="raw"
+    )
+  }
+
+  body <- list(
+    file=httr::upload_file(temp_path, "text/csv"),
+    type=type,
+    filename=filename,
+    useStreaming=if (streaming) "true" else "false"
+  )
+  response <- protobi_request(httr::POST, uri, apikey, "upload Protobi data", config,
+    body=body, encode="multipart")
 
   content <- httr::content(response, as="text", encoding="UTF-8")
   result <- jsonlite::fromJSON(content)
@@ -167,7 +221,8 @@ protobi_run_process <- function(projectid, tablekey, apikey, host="https://app.p
   uri <- paste0(host, "/api/v3/dataset/", projectid, "/data/", tablekey, "/run")
   message(uri)
 
-  response <- httr::PUT(uri, protobi_auth_header(apikey), httr::config(ssl_verifypeer = 0L, ssl_verifyhost = 0L))
+  response <- protobi_request(httr::PUT, uri, apikey, "run Protobi process",
+    httr::config(ssl_verifypeer = 0L, ssl_verifyhost = 0L))
 
   content <- httr::content(response, as="text", encoding="UTF-8")
   result <- jsonlite::fromJSON(content)
@@ -189,7 +244,8 @@ protobi_run_process <- function(projectid, tablekey, apikey, host="https://app.p
 protobi_get_formats <- function(projectid, apikey, host) {
   uri <- paste0(host, "/api/v3/dataset/", projectid,"/formats")
   message(uri)
-  resp <- httr::GET(uri, protobi_auth_header(apikey), httr::config(ssl_verifypeer = 0L, ssl_verifyhost = 0L))
+  resp <- protobi_request(httr::GET, uri, apikey, "get Protobi formats",
+    httr::config(ssl_verifypeer = 0L, ssl_verifyhost = 0L))
   jsonlite::fromJSON(httr::content(resp, as="text", encoding="UTF-8"))
 }
 
@@ -205,7 +261,8 @@ protobi_get_formats <- function(projectid, apikey, host) {
 protobi_get_titles <- function(projectid,  apikey, host) {
   uri <- paste0(host, "/api/v3/dataset/", projectid, "/titles")
   message(uri)
-  resp <- httr::GET(uri, protobi_auth_header(apikey), httr::config(ssl_verifypeer = 0L, ssl_verifyhost = 0L))
+  resp <- protobi_request(httr::GET, uri, apikey, "get Protobi titles",
+    httr::config(ssl_verifypeer = 0L, ssl_verifyhost = 0L))
   jsonlite::fromJSON(httr::content(resp, as="text", encoding="UTF-8"))
 }
 
@@ -283,9 +340,7 @@ protobi_apply_titles <- function(df, titles) {
 #' @export
 protobi_get_url <- function(url, apikey=NULL) {
 
-  resp <- httr::GET(url, protobi_auth_header(apikey))
-
-  httr::stop_for_status(resp, task = resp$url)
+  resp <- protobi_request(httr::GET, url, apikey, "get Protobi URL")
   if (!httr::has_content(resp)) {warning(paste("requested content is empty:", resp$url))}
 
   con <- httr::content(resp, as = "text")
@@ -310,12 +365,52 @@ protobi_put_url <- function(url, apikey=NULL) {
 
   url_encoded <- utils::URLencode(url, reserved = FALSE, repeated = FALSE)
 
-  resp <- httr::PUT(url_encoded, protobi_auth_header(apikey))
+  protobi_request(httr::PUT, url_encoded, apikey, "update Protobi URL")
 
-  httr::stop_for_status(resp, task = resp$url)
+}
 
-  return(resp)
+protobi_project_properties_request <- function(method, projectid, apikey, host, task, ...) {
+  url <- paste0(host, "/api/v3/dataset/", projectid, "/properties")
+  response <- protobi_request(method, url, apikey, task, ...)
+  jsonlite::fromJSON(httr::content(response, as = "text", encoding = "UTF-8"),
+    simplifyVector = FALSE)
+}
 
+#' Read and update project properties
+#'
+#' Read all project properties or update one property. Updating a nested
+#' property preserves the other properties in the project.
+#'
+#' @param projectid Protobi project identifier.
+#' @param apikey API key for a user with admin access to the project.
+#' @param host Protobi host URL.
+#' @return The project's properties as an R list. The update returns the list
+#'   after saving the new value.
+#' @rdname protobi_project_properties
+#' @export
+protobi_get_project_properties <- function(projectid, apikey, host = "https://app.protobi.com") {
+  protobi_project_properties_request(httr::GET, projectid, apikey, host,
+    "get Protobi project properties")
+}
+
+#' @param propertykey A non-empty property name or a dotted path for a nested
+#'   property.
+#' @param value A value to send as JSON. Use \code{NULL} for JSON null, a named
+#'   list for an object, and an unnamed list for an array, including a
+#'   one-element array.
+#' @rdname protobi_project_properties
+#' @export
+protobi_put_project_properties <- function(projectid, apikey, propertykey, value,
+                                           host = "https://app.protobi.com") {
+  if (!is.character(propertykey) || length(propertykey) != 1L ||
+      is.na(propertykey) || !nzchar(propertykey)) {
+    stop("propertykey must be a non-empty property name or dotted path", call. = FALSE)
+  }
+
+  body <- jsonlite::toJSON(list(key = propertykey, value = value),
+    auto_unbox = TRUE, null = "null", digits = NA)
+  protobi_project_properties_request(httr::PUT, projectid, apikey, host,
+    "update Protobi project properties", httr::content_type_json(), body = body, encode = "raw")
 }
 
 #' Get properties
@@ -411,10 +506,7 @@ protobi_execute <- function(projectid, apikey, execkey, host = "https://app.prot
   url <- paste0(host, "/api/v3/dataset/", projectid, "/data/", execkey, "/run")
   message(url)
 
-  resp <- httr::PUT(url, protobi_auth_header(apikey))
-  httr::stop_for_status(resp, task = resp$url)
-
-  return(resp)
+  protobi_request(httr::PUT, url, apikey, "execute Protobi process")
 
 }
 

@@ -50,12 +50,36 @@ To upload a dataframe to a Protobi project:
 protobi_put_data(data, PROJECTID, TABLEKEY, APIKEY)
 ```
 
+`protobi_put_data()` requests streaming import by default. Set `streaming = FALSE`
+to let the server and card settings select the import method.
+
+Use the card's explicit key to save column case and a description on a new or
+existing blue card before uploading.
+
+```R
+protobi_put_data(
+  data, PROJECTID, TABLEKEY, APIKEY,
+  column_name_case = "preserve",
+  description = "Survey results"
+)
+```
+
+Protobi saves the settings before uploading and retains them if the upload fails.
+
 To execute a remote data process in Protobi:
 ```R
 result <- protobi_run_process(PROJECTID, TABLEKEY, APIKEY)
 ```
 
 This function executes a data process configured for the specified table key and automatically polls until completion or timeout (default 5 minutes). The result contains the process output including any SQL query results or error messages.
+
+Read or update project properties with an API key for a project admin. Use a
+dotted path to update one nested property.
+
+```R
+properties <- protobi_get_project_properties(PROJECTID, APIKEY)
+properties <- protobi_put_project_properties(PROJECTID, APIKEY, "params.randvar", "foobar")
+```
 
 ## Example: K-Means segmentation and Principal Components Analysis
 

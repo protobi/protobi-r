@@ -12,11 +12,14 @@ protobi_put_data(
   host = "https://app.protobi.com",
   type = "data",
   filename = "data.csv",
-  timeout_seconds = 300
+  timeout_seconds = 300,
+  streaming = TRUE,
+  column_name_case = NULL,
+  description = NULL
 )
 }
 \arguments{
-\item{df}{A data.frame to uploaded to Protobi.}
+\item{df}{A data frame to upload to Protobi.}
 
 \item{projectid}{A character. Protobi project identifier.}
 
@@ -31,10 +34,24 @@ protobi_put_data(
 \item{filename}{Optional name of file, defaults to "data.csv"}
 
 \item{timeout_seconds}{Maximum time in seconds to wait for async task completion, defaults to 300 (5 minutes)}
+
+\item{streaming}{Request streaming import for this upload. Defaults to \code{TRUE}.
+Set to \code{FALSE} to leave the choice to Protobi's server and card settings.}
+
+\item{column_name_case}{Column name case to save on the blue card. Use
+\code{"preserve"}, \code{"upper"}, \code{"lower"}, or \code{NULL} to clear the setting.}
+
+\item{description}{Description to save on the blue card. Use \code{NULL} to clear it.}
 }
 \value{
 A list with elements: complete (boolean), result (url when complete=true), and possibly callback (url) or message (string) when complete=false
 }
 \description{
 This function uploads data.frame content to Protobi
+}
+\details{
+Omit \code{column_name_case} and \code{description} to use the card's existing
+  settings. To set either, supply the blue card's explicit key and use
+  \code{type = "data"}. Protobi saves these settings before uploading and retains
+  them if the upload fails.
 }
