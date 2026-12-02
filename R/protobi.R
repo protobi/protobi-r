@@ -15,7 +15,14 @@ protobi_auth_header <- function(apikey) {
 }
 
 protobi_request <- function(method, url, apikey, task, ...) {
-  response <- method(url, protobi_auth_header(apikey), ...)
+  handle <- NULL
+  if (!is.null(apikey)) {
+    # A session cookie takes precedence over the API key on the server.
+    # Keep keyed requests out of the shared pool and disable cookies on redirects.
+    handle <- httr::handle(url)
+    curl::handle_setopt(handle$handle, cookiefile = NULL)
+  }
+  response <- method(url, protobi_auth_header(apikey), ..., handle = handle)
   httr::stop_for_status(response, task = task)
   response
 }
