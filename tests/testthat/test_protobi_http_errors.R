@@ -7,6 +7,36 @@ http_test_response <- function(req, status, body) {
   ), class = "response")
 }
 
+test_that("an API-key request is isolated from the host's shared session cookie", {
+  domain <- "cookie-test.protobi.example"
+  host <- paste0("https://", domain)
+  session_url <- paste0(host, "/session")
+  properties_url <- paste0(host, "/properties")
+  httr::handle_reset(host)
+  on.exit(httr::handle_reset(host), add = TRUE)
+
+  local_mocked_bindings(
+    request_perform = function(req, handle, ...) {
+      if (identical(req$url, session_url)) {
+        cookie <- paste0("Set-Cookie: sessionId=fixture-session; domain=", domain, "; path=/")
+        curl::handle_setopt(handle, cookielist = cookie)
+      }
+      body <- jsonlite::toJSON(list(
+        session = "sessionId" %in% curl::handle_cookies(handle)$name,
+        api_key = as.list(req$headers)[["x-api-key"]]
+      ), auto_unbox = TRUE, null = "null")
+      http_test_response(req, 200L, body)
+    },
+    .package = "httr"
+  )
+
+  expect_identical(protobi_get_url(session_url), list(session = TRUE, api_key = NULL))
+  response <- protobi_put_url(properties_url, apikey = "fixture-key")
+  expect_identical(jsonlite::fromJSON(rawToChar(response$content)),
+    list(session = FALSE, api_key = "fixture-key"))
+  expect_identical(protobi_get_url(properties_url), list(session = TRUE, api_key = NULL))
+})
+
 test_that("downloads report an HTTP error before parsing a rejected response", {
   local_mocked_bindings(
     request_perform = function(req, ...) http_test_response(req, 401L, "Unauthorized"),
