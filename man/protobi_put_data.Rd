@@ -35,8 +35,9 @@ protobi_put_data(
 
 \item{timeout_seconds}{Maximum time in seconds to wait for async task completion, defaults to 300 (5 minutes)}
 
-\item{streaming}{Request streaming import for this upload. Defaults to \code{TRUE}.
-Set to \code{FALSE} to leave the choice to Protobi's server and card settings.}
+\item{streaming}{Streaming preference to save on the blue card. Defaults to
+\code{TRUE}. Set to \code{FALSE} to save Streaming as No. For other card types,
+\code{TRUE} requests streaming for the current upload.}
 
 \item{column_name_case}{Column name case to save on the blue card. Use
 \code{"preserve"}, \code{"upper"}, \code{"lower"}, or \code{NULL} to clear the setting.}
@@ -51,7 +52,6 @@ This function uploads data.frame content to Protobi
 }
 \details{
 Omit \code{column_name_case} and \code{description} to use the card's existing
-  settings. To set either, supply the blue card's explicit key and use
-  \code{type = "data"}. Protobi saves these settings before uploading and retains
-  them if the upload fails.
+  settings. Use \code{type = "data"} for blue-card settings. Protobi saves them
+  before importing the CSV and retains them if the import fails.
 }

@@ -152,15 +152,15 @@ protobi_get_data <- function(projectid, tablekey, apikey, host="https://app.prot
 #' @param type Type of data, defaults to "data"
 #' @param filename Optional name of file, defaults to "data.csv"
 #' @param timeout_seconds Maximum time in seconds to wait for async task completion, defaults to 300 (5 minutes)
-#' @param streaming Request streaming import for this upload. Defaults to \code{TRUE}.
-#'   Set to \code{FALSE} to leave the choice to Protobi's server and card settings.
+#' @param streaming Streaming preference to save on the blue card. Defaults to
+#'   \code{TRUE}. Set to \code{FALSE} to save Streaming as No. For other card types,
+#'   \code{TRUE} requests streaming for the current upload.
 #' @param column_name_case Column name case to save on the blue card. Use
 #'   \code{"preserve"}, \code{"upper"}, \code{"lower"}, or \code{NULL} to clear the setting.
 #' @param description Description to save on the blue card. Use \code{NULL} to clear it.
 #' @details Omit \code{column_name_case} and \code{description} to use the card's existing
-#'   settings. To set either, supply the blue card's explicit key and use
-#'   \code{type = "data"}. Protobi saves these settings before uploading and retains
-#'   them if the upload fails.
+#'   settings. Use \code{type = "data"} for blue-card settings. Protobi saves them
+#'   before importing the CSV and retains them if the import fails.
 #' @return A list with elements: complete (boolean), result (url when complete=true), and possibly callback (url) or message (string) when complete=false
 #' @export
 protobi_put_data <- function(df, projectid, tablekey, apikey,
@@ -173,10 +173,8 @@ protobi_put_data <- function(df, projectid, tablekey, apikey,
 
   settings <- list(columnNameCase=column_name_case, description=description)
   settings <- settings[c(!missing(column_name_case), !missing(description))]
-  # PATCH uses the literal key, while uploads can resolve aliases to the primary card.
-  if (length(settings) && (!identical(type, "data") ||
-      trimws(utils::URLdecode(tablekey)) %in% c("csv", "raw", "syntax", "null", "undefined"))) {
-    stop("Column case and description require an explicit blue-card key and type = 'data'", call.=FALSE)
+  if (length(settings) && !identical(type, "data")) {
+    stop("Column case and description require type = 'data'", call.=FALSE)
   }
 
   # Create a path for temporary output
@@ -189,19 +187,17 @@ protobi_put_data <- function(df, projectid, tablekey, apikey,
   message(uri)
 
   config <- httr::config(ssl_verifypeer = 0L, ssl_verifyhost = 0L)
-  if (length(settings)) {
-    protobi_request(
-      httr::PATCH, uri, apikey, "save Protobi blue-card settings", config, httr::content_type_json(),
-      body=jsonlite::toJSON(settings, auto_unbox=TRUE, null="null"), encode="raw"
-    )
-  }
-
   body <- list(
     file=httr::upload_file(temp_path, "text/csv"),
     type=type,
-    filename=filename,
-    useStreaming=if (streaming) "true" else "false"
+    filename=filename
   )
+  if (identical(type, "data")) {
+    settings$useStreaming <- streaming
+    body$cardOptions <- as.character(jsonlite::toJSON(settings, auto_unbox=TRUE, null="null"))
+  } else {
+    body$useStreaming <- if (streaming) "true" else "false"
+  }
   response <- protobi_request(httr::POST, uri, apikey, "upload Protobi data", config,
     body=body, encode="multipart")
 
